@@ -4,7 +4,7 @@
     "mqtt_password": "ploramqtt",
     "discovery_prefix": "homeassistant",
     "options_start_delay": 0,
-    "options_restore_age": 0,
+    "options_restore_age": 1,
     "options_online_per_device": 0.025,
     "options_add_expire_after": false,
     "options_log_level": "debug"

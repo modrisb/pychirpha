@@ -22,6 +22,7 @@ MODEL_SIZES = [
         "subscribe": 1,
         "unsubscribe": 1,
         "gateways": 2,
+        "gatewayid": 0,
         "single_tenant": -1,
     }
 ]
@@ -70,10 +71,10 @@ CODEC = [  # array of (no_of_sensors, "codec_code")
         1,
         'function getHaDeviceInfo() {return {device: {manufacturer: "vendor0",model: "model1",},entities: {counter:{entity_conf: {value_template: "{{ value_json.object.counter }}",device_class: "gas",state_class: "total_increasing",command_topic:"{command_topic}",unit_of_measurement: "m³"}},}};}',
     ),
-    (0, 'function getHaDeviceInf() {return {device:""}}'), #11
-    (0, 'function getHaDeviceInfo() {retur {device:,""}}'), #12
-    (0, "function getHaDeviceInfo() {return "),             #13
-    (   #14
+    (0, 'function getHaDeviceInf() {return {device:""}}'),  # 11
+    (0, 'function getHaDeviceInfo() {retur {device:,""}}'),  # 12
+    (0, "function getHaDeviceInfo() {return "),  # 13
+    (  # 14
         0,
         'function getHaDeviceInfo() {return {device: {manufacturer: "vendor0",model: \'model1\',},entities: {counter:{entity_conf: {value_template: "{{ value_json.object.counter }}",device_class: / \n"gas",state_class: "total_increasing",unit_of_measurement: "m³"}}}};}',
     ),
@@ -158,11 +159,11 @@ CODEC = [  # array of (no_of_sensors, "codec_code")
         1,
         'function getHaDeviceInfo() {return {device: {manufacturer: "vendor0",model: "model1",dev_euidev_eui0:{model:"model1a"}},entities: {counter:{entity_conf: {dev_euidev_eui0:{device_class:"water"}, expire_after: "{None}",device_class: "gas"}}}};}',
     ),
-    (   #22
-        1,  #
+    (  # 22
+        1,
         'function getHaDeviceInfo() {return {device: {manufacturer: "vendor0",model: "model1",},entities: {counter:{entity_conf: {value_template: "{{ value_json.object.counter }}",device_class: "gas001",state_class: "total_increasing",unit_of_measurement: "m³", enabled_by_default:false}},}};}',
     ),
-    (   #23
+    (  # 23
         6,
         "\
         function getHaDeviceInfo() {\
@@ -183,7 +184,7 @@ CODEC = [  # array of (no_of_sensors, "codec_code")
         }\
         ",
     ),
-    (   #24
+    (  # 24
         2,
         "\
         ",
@@ -209,11 +210,13 @@ def set_size(
     mqtt=1,
     grpc=1,
     publish=1,
+    publishcall=1,
     codec=1,
     disabled=False,
     subscribe=1,
     unsubscribe=1,
     gateways=2,
+    gatewayid=0,
     single_tenant=-1,
 ):
     """Set test mock parameters."""
@@ -223,11 +226,13 @@ def set_size(
     MODEL_SIZES[0]["mqtt"] = mqtt
     MODEL_SIZES[0]["grpc"] = grpc
     MODEL_SIZES[0]["publish"] = publish
+    MODEL_SIZES[0]["publishcall"] = publishcall
     MODEL_SIZES[0]["codec"] = codec
     MODEL_SIZES[0]["disabled"] = disabled
     MODEL_SIZES[0]["subscribe"] = subscribe
     MODEL_SIZES[0]["unsubscribe"] = unsubscribe
     MODEL_SIZES[0]["gateways"] = gateways
+    MODEL_SIZES[0]["gatewayid"] = gatewayid
     MODEL_SIZES[0]["single_tenant"] = single_tenant
     getdevcount[0] = 0
 
@@ -274,10 +279,8 @@ class mqtt:
         _run_loop = True
         _block_loop = True
 
-        def __init__(self, version):
+        def __init__(self, version) -> None:
             """Mock Client class initialization."""
-            self._loop_thread_inner = threading.Thread(target=self._loop_forever)
-
 
         def __new__(cls, version):
             """Implement singleton for test."""
@@ -290,9 +293,10 @@ class mqtt:
 
         def connect(self, host, port):
             """Mock connect function, raise exception if requested."""
-            _LOGGER.info("MQTT connect %s, connected %s", self._open_count, self._connected)
+            _LOGGER.info("MQTT connect %s", self._open_count)
             if not self._connected:
                 if self._open_count == 0:
+                    self._loop_thread_inner = threading.Thread(target=self._loop_forever)
                     self._published = []
                     self._subscribed = set()
                     self.on_publish = None
@@ -310,12 +314,16 @@ class mqtt:
 
         def publish(self, topic, payload, qos=0, retain=True):
             """Mock publish function, raise exception if requested."""
-            self._publish_queue.put((topic, payload, qos, retain))
-            self._publish_count += 1
-            self._published.append((topic, payload, qos, retain))
             ret_val = lambda: None  # noqa: E731
-            ret_val.rc = 0 if get_size("publish") else 1
-            ret_val.mid = self._publish_count
+            if not self._publish_queue.is_shutdown:
+                self._publish_queue.put((topic, payload, qos, retain))
+                self._publish_count += 1
+                self._published.append((topic, payload, qos, retain))
+                ret_val.rc = 0 if get_size("publishcall") else 1
+                ret_val.mid = self._publish_count
+            else:
+                ret_val.rc = 1
+                ret_val.mid = self._publish_count
             return ret_val
 
         def loop_start(self):
@@ -349,9 +357,10 @@ class mqtt:
                 reason_code.is_failure = get_size("mqtt") == 0
                 reason_code.value = 135
                 self.on_connect(None, None, None, reason_code, None)
-            self._loop_thread_inner.start()
-            if self._block_loop:
-                self._loop_thread_inner.join()
+            if not self._loop_thread_inner.is_alive():
+                self._loop_thread_inner.start()
+                if self._block_loop:
+                    self._loop_thread_inner.join()
             if not get_size("publish") and self._publish_count > 0:
                 raise Exception("MQTT request processing error")  # pylint: disable=broad-exception-raised  # noqa: TRY002
 
@@ -363,8 +372,10 @@ class mqtt:
                 except ShutDown:
                     break
                 if msg[0] is None and msg[1] is None:
+                    self._publish_queue.task_done()
                     break
                 if not get_size("publish") and self._publish_count > 0:
+                    self._publish_queue.task_done()
                     break
                 sub_topics = msg[0].split("/")
                 if (
@@ -376,11 +387,14 @@ class mqtt:
                 ):  # reset on configure request
                     self.reset_stats()
                 if (
-                    self.on_message and self._connected
+                    self.on_message
                     and msg[1] is not None
                     and sub_topics[-1] in self._subscribed
                 ):
-                    self.on_message(self, None, message(msg[0], msg[1], msg[2], msg[3]))
+                    try:
+                        self.on_message(self, None, message(msg[0], msg[1], msg[2], msg[3]))
+                    except Exception:
+                        _LOGGER.info("on_message failed ", exc_info=True)
                 if sub_topics[-1] == "config" and sub_topics[2].startswith("dev"):
                     payload_struct = (
                         json.loads(msg[1]) if msg[1] and len(msg[1]) > 0 else None
@@ -404,7 +418,6 @@ class mqtt:
 
         def unsubscribe(self, topic):
             """Mock unsubscribe function."""
-            _LOGGER.info("unsubscribe from %s with return code %s", topic, (0, 0) if get_size("unsubscribe") else (1, 1))
             return (0, 0) if get_size("unsubscribe") else (1, 1)
 
         def loop_stop(self):
@@ -417,13 +430,14 @@ class mqtt:
                 if self._connected:
                     self._run_loop = False
                     self._connected = False
-                    self._publish_queue.shutdown(immediate=True)
                     self.on_message = None
                     self.on_connect = None
                     self.on_publish = None
-                    if self._loop_thread_inner.is_alive():
+                    self._publish_queue.shutdown(immediate=True)
+                    if self._loop_thread_inner.is_alive() and False:
                         self._loop_thread_inner.join()
-            if self._open_count>0:
+                    self._loop_thread_inner = None
+            if self._open_count > 0:
                 self._open_count = self._open_count - 1
             _LOGGER.info("MQTT disconnect %s %s", self._open_count, self._connected)
             return 0
@@ -449,22 +463,24 @@ class mqtt:
 
         def wait_empty_queue(self):
             """Blocks till loop_forever is executed - test extension."""
-            if self._connected:
+            if self._connected and not self._publish_queue.is_shutdown:# and self._loop_thread_inner.is_alive():
                 self._publish_queue.join()
 
         def reset_mock(self):
             """Reset mock - test extension."""
             set_size()
-            while self._open_count>0:
+            while self._open_count > 0:
                 self.disconnect()
 
         def check_mock_status(self):
             """Check mock status - test extension."""
-            status = True
-            status = status and (self._publish_queue and self._publish_queue.qsize()==0)
-            status = status and (self._open_count==0)
-            status = status and (not self._loop_thread_inner.is_alive())
-            return status
+            return (
+                self._publish_queue
+                and self._publish_queue.qsize() == 0
+                and self._open_count == 0
+                and not self._loop_thread_inner.is_alive()
+            )
+
 
 class api:
     """ChirpStack api mock implementation."""
@@ -472,7 +488,7 @@ class api:
     class TenantServiceStub:
         """TenantServiceStub class mock implementation."""
 
-        def __init__(self, channel):
+        def __init__(self, channel) -> None:
             """TenantServiceStub class init mock implementation."""
 
         def List(self, listTenantsReq, metadata):
@@ -498,11 +514,15 @@ class api:
             request.id = f"TenantId{no_of_tenants}"
             return request
 
-    def ListTenantsRequest():
+    class ListTenantsRequest:
         """Prepare list tenants request object, initialize only used in test fields."""
-        request = lambda: None  # noqa: E731
-        request.limit = None
-        return request
+
+        def __init__(self, limit=None, offset=None, search=None, user_id=None) -> None:
+            """Prepare list tenants request object, initialize only used in test fields."""
+            self.limit: int | None = limit
+            self.offset: int | None = offset
+            self.search: str | None = search
+            self.user_id: str | None = user_id
 
     def CreateTenantRequest():
         """Prepare create tenant request object, initialize only used in test fields."""
@@ -515,7 +535,8 @@ class api:
 
     class ApplicationServiceStub:
         """Application service implementation."""
-        def __init__(self, channel):
+
+        def __init__(self, channel) -> None:
             """Application service initialization implementation."""
 
         def List(self, listApplicationsReq, metadata):
@@ -528,8 +549,12 @@ class api:
                     appl = lambda: None  # noqa: E731
                     appl.name = f"ApplicationName{i}"
                     appl.id = f"ApplicationId{i}"
-                    ii = i if get_size("single_tenant")<0 else get_size("single_tenant")
-                    appl.tenant_id = f"TenantId{ii}"    # to enable app search by tenant id and have sevearl apps returned
+                    ii = (
+                        i
+                        if get_size("single_tenant") < 0
+                        else get_size("single_tenant")
+                    )
+                    appl.tenant_id = f"TenantId{ii}"  # to enable app search by tenant id and have sevearl apps returned
                     if listApplicationsReq.tenant_id == appl.tenant_id:
                         request.result.append(appl)
             request.total_count = no_of_applications
@@ -543,7 +568,12 @@ class api:
                     request = lambda: None  # noqa: E731
                     request.application = lambda: None
                     request.application.id = getApplicationReq.id
-                    request.application.tenant_id = f"TenantId{i}"
+                    ii = (
+                        i
+                        if get_size("single_tenant") < 0
+                        else get_size("single_tenant")
+                    )
+                    request.application.tenant_id = f"TenantId{ii}"
                     return request
             raise Exception("Application does not exist")  # pylint: disable=broad-exception-raised  # noqa: TRY002
 
@@ -555,6 +585,7 @@ class api:
             request.id = f"ApplicationId{no_of_applications}"
             return request
 
+    @staticmethod
     def ListApplicationsRequest(tenant_id=None):
         """List applications request object."""
         request = lambda: None  # noqa: E731
@@ -562,12 +593,14 @@ class api:
         request.tenant_id = tenant_id
         return request
 
+    @staticmethod
     def GetApplicationRequest(id=None):
         """Get application description by ID."""
         request = lambda: None  # noqa: E731
         request.id = id
         return request
 
+    @staticmethod
     def CreateApplicationRequest():
         """Create application request."""
         request = lambda: None  # noqa: E731
@@ -578,7 +611,8 @@ class api:
 
     class DeviceServiceStub:
         """Device service implementation."""
-        def __init__(self, channel):
+
+        def __init__(self, channel) -> None:
             """Device service initialization implementation."""
 
         def List(self, listDevicesReq, metadata=None):
@@ -613,7 +647,7 @@ class api:
                 request.last_seen_at = ""
             else:
                 request.last_seen_at = lambda: None
-                t_stamp = math.modf(time.time() - (getdevcount[0] % 2) - 0.5)
+                t_stamp = math.modf(time.time() - (getdevcount[0] % 2) )
                 request.last_seen_at.seconds = int(t_stamp[1])
                 request.last_seen_at.nanos = int(t_stamp[0] * 1e9)
             getdevcount[0] += 1
@@ -623,6 +657,7 @@ class api:
             """Get mocked device create request response."""
             return lambda: None
 
+    @staticmethod
     def ListDevicesRequest():
         """Get list devices request object, only properties used in test are initialized."""
         request = lambda: None  # noqa: E731
@@ -630,6 +665,7 @@ class api:
         request.application_id = None
         return request
 
+    @staticmethod
     def GetDeviceRequest(dev_eui=None):
         """Get device request object, only properties used in test are initialized."""
         request = lambda: None  # noqa: E731
@@ -638,7 +674,8 @@ class api:
 
     class DeviceProfileServiceStub:
         """Device profile service implementation."""
-        def __init__(self, channel):
+
+        def __init__(self, channel) -> None:
             """Device profile service initialization implementation."""
 
         def List(self, listDeviceProfileReq, metadata):
@@ -683,44 +720,44 @@ class api:
                     1
                 ]
             request.device_profile.name = f"profile_name{dev_no}"
-            request.device_profile.description = "Man_"+request.device_profile.name
+            request.device_profile.description = "Man_" + request.device_profile.name
             request.device_profile.mac_version = 0
-            if 'zeroentityvalues' in request.device_profile.payload_codec_script:
-                measurement = lambda: None
+            if "zeroentityvalues" in request.device_profile.payload_codec_script:
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "s0"
                 request.device_profile.measurements["s0"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "s1"
                 request.device_profile.measurements["s1"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "l0"
                 request.device_profile.measurements["l0"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "l1"
                 request.device_profile.measurements["l1"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "i0"
                 request.device_profile.measurements["i0"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "i1"
                 request.device_profile.measurements["i1"] = measurement
             else:
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "counter"
                 request.device_profile.measurements["counter"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "battery"
                 request.device_profile.measurements["battery"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "battery_voltage"
                 request.device_profile.measurements["battery_voltage"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "rssi"
                 request.device_profile.measurements["rssi"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "state"
                 request.device_profile.measurements["state"] = measurement
-                measurement = lambda: None
+                measurement = lambda: None  # noqa: E731
                 measurement.name = "altitude"
                 request.device_profile.measurements["altitude"] = measurement
             request.device_profile.DESCRIPTOR = lambda: None
@@ -739,6 +776,7 @@ class api:
             """Get response object for device profile update request."""
             return lambda: None
 
+    @staticmethod
     def GetDeviceProfileRequest(id=None):
         """Prepare device profile request object, only properties needd for test created."""
         request = lambda: None  # noqa: E731
@@ -746,77 +784,43 @@ class api:
         request.limit = None
         return request
 
+    @staticmethod
     def UpdateDeviceProfileRequest(device_profile):
         """Prepare device profile update request object, only properties needd for test created."""
         return lambda: None
 
     class GatewayServiceStub:
         """Gateway service implementation."""
-        def __init__(self, channel):
+
+        def __init__(self, channel) -> None:
             """Gateway service initialization implementation."""
 
         def List(self, listDevicesReq, metadata=None):
             """Get mocked list gateway request response."""
             no_of_gateways = get_size("gateways")
+            c_gateway_id = get_size("gatewayid")
             request = lambda: None  # noqa: E731
             request.result = None
             if listDevicesReq.limit is not None:
                 request.result = []
                 for i in range(no_of_gateways):
                     gateway = lambda: None  # noqa: E731
-                    gateway.dev_eui = f"dev_eui{i}"
-                    gateway.gateway_id = "gatewayId0"#f"gatewayId{i}"
+                    gateway.dev_eui = f"dev_eui{i}G"
+                    gateway.gateway_id = f"gatewayId{c_gateway_id}"  # f"gatewayId{i}"
                     gateway.name = gateway.gateway_id
-                    gateway.tenant_id = f"TenantId{i}"
+                    #c_gateway_id = 0
+                    gateway.tenant_id = f"TenantId{c_gateway_id}"
                     request.result.append(gateway)
             request.total_count = no_of_gateways
             return request
 
+    @staticmethod
     def ListGatewaysRequest():
         """Get list devices request object, only properties used in test are initialized."""
         request = lambda: None  # noqa: E731
         request.limit = None
-        #request.application_id = None
+        # request.application_id = None
         return request
-
-    class InternalServiceStub:
-        """Internal service implementation."""
-        def __init__(self, channel):
-            """Internal service initialization implementation."""
-
-        def DeleteApiKeyRequest():
-            """Internal service DeleteApiKeyRequest implementation."""
-            request = lambda: None  # noqa: E731
-            request.id = None
-            return request
-
-        def DeleteApiKey(self, deleteApiKeyReq, metadata):
-            """Internal service DeleteApiKey implementation."""
-            return lambda: None
-
-        def ListApiKeysRequest():
-            """Internal service ListApiKeysRequest implementation."""
-            request = lambda: None  # noqa: E731
-            request.limit = None
-            request.offset = None
-            request.is_admin = None
-            return request
-
-        def ListApiKeys(self, listApiKeysReq, metadata):
-            """Internal service ListApiKeys implementation."""
-            no_of_api_keys = 2
-            request = lambda: None  # noqa: E731
-            if listApiKeysReq.limit is not None:
-                request.result = []
-                for i in range(no_of_api_keys):
-                    api_key = lambda: None  # noqa: E731
-                    api_key.id = f"apikey{i}"
-                    api_key.name = f"apikey_name{i}"
-                    api_key.tenant_id = f"tenant_id{i}"
-                    api_key.is_admin = (i % 2) == 0
-                    request.result.append(api_key)
-            request.total_count = no_of_api_keys
-            return request
 
 
 class grpc:
@@ -835,7 +839,7 @@ class grpc:
             options: None,
             credentials: None,
             compression: None,
-        ):
+        ) -> None:
             """Prepare channel for test, raise exception if requested."""
             if not get_size("grpc"):
                 raise Exception("Could not connect to grpc server")  # pylint: disable=broad-exception-raised  # noqa: TRY002
@@ -850,11 +854,12 @@ class grpc:
 class dukpy:
     """dukpy class mock."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Dukpy class init mock."""
 
     class JSInterpreter:
         """JSInterpreter class mock."""
+
         def evaljs(self, code, **kwargs):
             """JSInterpreter evaljs mock."""
             return "{aaa+}"

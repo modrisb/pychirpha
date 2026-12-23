@@ -20,6 +20,7 @@ CONF_MQTT_PORT = "mqtt_port"
 CONF_MQTT_USER = "mqtt_user"
 CONF_MQTT_PWD = "mqtt_password"
 CONF_MQTT_DISC = "discovery_prefix"
+CONF_MQTT_GTW_CTRL = "gateway_control_id"
 CONF_MQTT_CHIRPSTACK_PREFIX = "mqtt_chirpstack_prefix"
 
 DEFAULT_MQTT_SERVER = "core-mosquitto"
@@ -28,6 +29,7 @@ DEFAULT_MQTT_CHIRPSTACK_PREFIX = ""
 DEFAULT_MQTT_USER = ""
 DEFAULT_MQTT_PWD = ""
 DEFAULT_MQTT_DISC = "homeassistant"
+DEFAULT_MQTT_GTW_CTRL = "chirpbridge01"
 
 CONF_OPTIONS_DEBUG_PAYLOAD = "options_debug_print_payload"
 DEFAULT_OPTIONS_DEBUG_PAYLOAD = False
@@ -35,6 +37,7 @@ CONF_OPTIONS_START_DELAY = "options_start_delay"
 DEFAULT_OPTIONS_START_DELAY = 2
 CONF_OPTIONS_RESTORE_AGE = "options_restore_age"
 DEFAULT_OPTIONS_RESTORE_AGE = 4
+MIN_DELAY = 0.1
 
 CONF_OPTIONS_LOG_LEVEL = "options_log_level"
 CONF_OPTIONS_ONLINE_PER_DEVICE = "options_online_per_device"

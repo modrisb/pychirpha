@@ -29,6 +29,7 @@ from .const import (
     CONF_MQTT_PWD,
     CONF_MQTT_SERVER,
     CONF_MQTT_USER,
+    CONF_MQTT_GTW_CTRL,
     CONF_OPTIONS_EXPIRE_AFTER,
     CONF_OPTIONS_LOG_LEVEL,
     CONF_OPTIONS_ONLINE_PER_DEVICE,
@@ -40,8 +41,10 @@ from .const import (
     DEFAULT_OPTIONS_ONLINE_PER_DEVICE,
     DEFAULT_OPTIONS_RESTORE_AGE,
     DEFAULT_OPTIONS_START_DELAY,
+    DEFAULT_MQTT_GTW_CTRL,
     ENTITY_CATEGORY_DIAGNOSTIC,
     WARMSG_DEVCLS_REMOVED,
+    MIN_DELAY,
 )
 from pychirpha.grpc import ChirpGrpc
 
@@ -61,13 +64,13 @@ def to_lower_case_no_blanks(e_name):
 
 def convert_ret_val(ret_val):
     """Convert PAHO MQTT client api return codes to string, empty for 0(OK) return code."""
+    rtvalue = ""
     if isinstance(ret_val, tuple):
         if ret_val[0]:
-            return f", return code ({ret_val[0]},{ret_val[1]})"
-        return ""
-    if ret_val.rc:
-        return f", return code ({ret_val.rc},{ret_val.mid})"
-    return ""
+            rtvalue = f", return code ({ret_val[0]},{ret_val[1]})"
+    elif ret_val.rc:
+        rtvalue = f", return code ({ret_val.rc},{ret_val.mid})"
+    return rtvalue
 
 
 class ChirpToHA:
@@ -78,6 +81,7 @@ class ChirpToHA:
     _ha_online_event = None
     _cur_delay_event = None
     _dev_check_event = None
+    _log_level_set = False
 
     def __init__(
         self,
@@ -90,8 +94,6 @@ class ChirpToHA:
         """Open connection to HA MQTT server and initialize internal variables."""
         self._config = config
         self._version = version
-        self._application_id = grpc_client.application_id
-        self._unique_id = grpc_client.gateway_id
         self._grpc_client: ChirpGrpc = grpc_client
         self._host = self._config.get(CONF_MQTT_SERVER)
         self._port = self._config.get(CONF_MQTT_PORT)
@@ -110,22 +112,26 @@ class ChirpToHA:
 
         self._client.on_connect = self.on_connect
         self._client.username_pw_set(self._user, self._pwd)
+        self._client.on_message = self.on_message
         self._client.connect(self._host, self._port)
+        _LOGGER.info(
+            "Connected to MQTT at %s:%s as %s",
+            self._config.get(CONF_MQTT_SERVER),
+            self._config.get(CONF_MQTT_PORT),
+            self._config.get(CONF_MQTT_USER),
+        )
+        self.bridge_published = False
         self._client_closing = False
         if not connectivity_check_only:
             self._origin = {
                 "name": BRIDGE_VENDOR,
                 "sw_version": self._version,
             }
-            self._bridge_indentifier = to_lower_case_no_blanks(
-                f"{BRIDGE_VENDOR} {BRIDGE} {self._unique_id}"
-            )
             self._ha_online_event: threading.Event | None = threading.Event()
             self._cur_delay_event: threading.Event | None = threading.Event()
             self._dev_check_event: threading.Event | None = threading.Event()
             self._bridge_init_time = None
             self._cur_open_time = None
-            self._live_on = False
             self._expire_after = self._config.get(
                 CONF_OPTIONS_EXPIRE_AFTER, DEFAULT_OPTIONS_EXPIRE_AFTER
             )
@@ -143,35 +149,27 @@ class ChirpToHA:
             self._cur_age = self._config.get(
                 CONF_OPTIONS_RESTORE_AGE, DEFAULT_OPTIONS_RESTORE_AGE
             )
+            self._bridge_id = self._config.get(
+                CONF_MQTT_GTW_CTRL, DEFAULT_MQTT_GTW_CTRL
+            )
             self._devices_config_topics: set[str] = set()
             self._old_devices_config_topics: set[str] = set()
             self._messages_to_restore_values: list[str] = []
             self._top_level_msg_names = None
             self._values_cache: dict[str, str] = {}
+            self._device_eui: dict[str, str] = {}
             self._config_topics_published = 0
             self._bridge_config_topics_published = -1
-            self._initialize_topic = (
-                f"{self._chirpstack_prefix}application/{self._application_id}/status"
-            )
-            self._bridge_state_topic = f"{self._chirpstack_prefix}application/{self._application_id}/bridge/status"
-            self._bridge_live_topic = f"{self._chirpstack_prefix}application/{self._application_id}/bridge/live"
-            self._bridge_restart_topic = f"{self._chirpstack_prefix}application/{self._application_id}/bridge/restart"
-            self._ha_status = f"{self._discovery_prefix}/status"
-            self._sub_cur_topic = f"{self._chirpstack_prefix}application/{self._application_id}/device/+/event/cur"
-            _LOGGER.info(
-                "Connected to MQTT at %s:%s as %s",
-                self._config.get(CONF_MQTT_SERVER),
-                self._config.get(CONF_MQTT_PORT),
-                self._config.get(CONF_MQTT_USER),
-            )
-            self._client.on_message = self.on_message
 
-            self.subscribe(self._initialize_topic)
+            self._ha_status = f"{self._discovery_prefix}/status"
             self.subscribe(self._ha_status)
-            self.subscribe(self._bridge_live_topic)
+            self._bridge_control_topic = f"{self._chirpstack_prefix}application/{self._bridge_id}/control"
+            self.subscribe(self._bridge_control_topic)
+            self._sub_cur_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/cur"
+            self._sub_up_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/cur"
             self._availability_element = [
                 {
-                    "topic": self._bridge_state_topic,
+                    "topic": self._bridge_control_topic,
                     "value_template": "{{ value_json.state }}",
                 }
             ]
@@ -180,10 +178,10 @@ class ChirpToHA:
             self._wait_for_dev_check = threading.Thread(target=self.dev_check_waiter)
             self._wait_for_cur = threading.Thread(target=self.cur_waiter)
 
-            self.publish(self._initialize_topic, "initialize")
-            _LOGGER.info(
-                "Bridge setup 'initialize' message published",
-            )
+            if not self._grpc_client.gateway_id:
+                _LOGGER.warning("No gateway found on ChirpStack server, create one and reload device list")
+
+            self._wait_for_ha_online.start()
         else:
             self._client.loop_read(1)
 
@@ -196,7 +194,6 @@ class ChirpToHA:
         """MQTT api connection callback: throws error for failure cases."""
         self._client.on_connect = None
         if reason_code.is_failure:
-            self.close()
             raise Exception(  # noqa: TRY002
                 f"MQTT connection failed: {reason_code.value} - '{reason_code}'"
             )
@@ -244,39 +241,31 @@ class ChirpToHA:
         self,
     ):  # to start bridge if homeassistant/status message is not received within discovery timeout
         """Thread app to send HA online message after specified time."""
-        if not self._client_closing and not self._ha_online_event.wait(
-            self._discovery_delay + 0.1
-        ):
-            if not self._client_closing:
-                self._ha_online_event.set()
-                self.publish(self._initialize_topic, "configure")
-                _LOGGER.debug(
-                    "%ss timeout expired, but no HA online message received, bridge setup 'configure' message published",
-                    self._discovery_delay,
-                )
+        if not self._client_closing:
+            timed_out = self._ha_online_event.wait( self._discovery_delay if self._discovery_delay else MIN_DELAY )
+        if not self._client_closing:
+            self._ha_online_event.set()
+            if self._grpc_client.gateway_id:
+                self.publish(self._bridge_control_topic, '{"ctrl":"restart","state":"online"}')
+                if not timed_out:
+                    _LOGGER.debug(
+                        "%ss timeout expired, but no HA online message received, bridge setup 'configure' message published",
+                        self._discovery_delay,
+                    )
 
     def dev_check_waiter(self):  # to periodically start device status update
         """Thread app to send refresh device live status message after specified time in infinite loop."""
         while not self._client_closing and not self._dev_check_event.is_set():
-            if not self._dev_check_event.wait(self._per_device_chk_interval * 60 + 0.1):
-                if not self._client_closing:
-                    self.publish(self._bridge_live_topic, "start")
+            if not self._dev_check_event.wait(self._per_device_chk_interval * 60 + MIN_DELAY):
+                if not self._client_closing and self._cur_opened_count == 0:
+                    self.publish(self._bridge_control_topic, '{"ctrl":"checklive","state":"online","internal":"1"}')
 
     def cur_waiter(self):  # close time window for cur message processing
         """Thread app to close cur window after specified time, prepare thread for next time run."""
         if (
             not self._client_closing
-            and not self._client_closing
-            and not self._cur_delay_event.wait(self._cur_age + 0.1)
+            and not self._cur_delay_event.wait(self._cur_age + MIN_DELAY)
         ):
-            time_delta = self._cur_open_time + self._cur_age - time.time()
-            while (
-                not self._client_closing
-                and not time_delta > 0
-                and not self._cur_delay_event.wait(time_delta)
-            ):
-                time_delta = self._cur_open_time + self._cur_age - time.time()
-            _LOGGER.debug("Time to stop cur message watch")
             if not self._client_closing:
                 self.disable_cur()
                 self._wait_for_cur = threading.Thread(target=self.cur_waiter)
@@ -289,13 +278,13 @@ class ChirpToHA:
             {  #   'entities':
                 "integration": INTEGRATION_BINARY_SENSOR,
                 "entity_conf": {
-                    "state_topic": self._bridge_state_topic,
+                    "state_topic": self._bridge_control_topic,
                     "value_template": "{{ value_json.state }}",
                     "default_entity_id": to_lower_case_no_blanks(
                         f"{INTEGRATION_BINARY_SENSOR}.{BRIDGE_VENDOR} {BRIDGE} {BRIDGE_ENTITY_NAME}"
                     ),
                     "unique_id": to_lower_case_no_blanks(
-                        f"{BRIDGE} {self._unique_id} {BRIDGE_ENTITY_NAME} {BRIDGE_VENDOR}"
+                        f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_ENTITY_NAME} {BRIDGE_VENDOR}"
                     ),
                     "device_class": CONNECTIVITY_DEVICE_CLASS,
                     "entity_category": ENTITY_CATEGORY_DIAGNOSTIC,
@@ -311,7 +300,7 @@ class ChirpToHA:
             {  #   'dev_conf':
                 "measurement_names": {BRIDGE_STATE_ID: BRIDGE_ENTITY_NAME},
                 "dev_name": BRIDGE_NAME,
-                "dev_eui": self._unique_id,
+                "dev_eui": self._grpc_client.gateway_id,
             },
         )
 
@@ -330,12 +319,12 @@ class ChirpToHA:
                 "entity_conf": {
                     "availability_mode": "all",
                     "state_topic": "{None}",
-                    "command_topic": self._bridge_restart_topic,
+                    "command_topic": self._bridge_control_topic,
                     "default_entity_id": to_lower_case_no_blanks(
                         f"{INTEGRATION_BUTTON}.{BRIDGE_VENDOR} {BRIDGE} {BRIDGE_RESTART_ID}"
                     ),
                     "unique_id": to_lower_case_no_blanks(
-                        f"{BRIDGE} {self._unique_id} {BRIDGE_RESTART_NAME} {BRIDGE_VENDOR}"
+                        f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_RESTART_NAME} {BRIDGE_VENDOR}"
                     ),
                     "device_class": "restart",
                     "payload_press": "",
@@ -349,7 +338,7 @@ class ChirpToHA:
             {  #   'dev_conf':
                 "measurement_names": {BRIDGE_RESTART_ID: BRIDGE_RESTART_NAME},
                 "dev_name": BRIDGE_NAME,
-                "dev_eui": self._unique_id,
+                "dev_eui": self._grpc_client.gateway_id,
             },
         )
         self.publish(
@@ -366,15 +355,15 @@ class ChirpToHA:
                 "integration": INTEGRATION_SELECT,
                 "entity_conf": {
                     "availability_mode": "all",
-                    "state_topic": self._bridge_state_topic,
+                    "state_topic": self._bridge_control_topic,
                     "value_template": "{{ value_json.log_level | lower }}",
-                    "command_topic": self._bridge_state_topic,
-                    "command_template": '{"state": "online", "log_level": "{{ value }}"}',
+                    "command_topic": self._bridge_control_topic,
+                    "command_template": '{"ctrl":,"setloglevel","state":"online","log_level": "{{ value }}"}',
                     "default_entity_id": to_lower_case_no_blanks(
                         f"{INTEGRATION_SELECT}.{BRIDGE_VENDOR} {BRIDGE} {BRIDGE_LOGLEVEL_ID}"
                     ),
                     "unique_id": to_lower_case_no_blanks(
-                        f"{BRIDGE} {self._unique_id} {BRIDGE_LOGLEVEL_NAME} {BRIDGE_VENDOR}"
+                        f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_LOGLEVEL_NAME} {BRIDGE_VENDOR}"
                     ),
                     "options": ["error", "warning", "info", "debug", "detail"],
                     "retain": True,
@@ -388,7 +377,7 @@ class ChirpToHA:
             {  #   'dev_conf':
                 "measurement_names": {BRIDGE_LOGLEVEL_ID: BRIDGE_LOGLEVEL_NAME},
                 "dev_name": BRIDGE_NAME,
-                "dev_eui": self._unique_id,
+                "dev_eui": self._grpc_client.gateway_id,
             },
         )
 
@@ -403,6 +392,7 @@ class ChirpToHA:
             "Bridge initialization: %s components published",
             self._bridge_config_topics_published,
         )
+        self.bridge_published = True
 
     def reload_devices(self):
         """Reload devices."""
@@ -421,12 +411,14 @@ class ChirpToHA:
         devices_config_topics = set()
         self._config_topics_published = 0
         self._values_cache = {}
+        self._device_eui = {}
         self._messages_to_restore_values = []
         value_templates = []
 
         for device in device_sensors:
             previous_values = device["dev_conf"].get("prev_value")
             dev_eui = device["dev_conf"]["dev_eui"]
+            self._device_eui[dev_eui] = {}
             self._values_cache[dev_eui] = {}
             for sensor in device["entities"]:
                 sensor_entity_conf_data = self.get_conf_data(
@@ -458,6 +450,7 @@ class ChirpToHA:
                     ):
                         topic_for_value = sensor_entity_conf_data["status_topic"]
                         payload_for_value = f'{{"{sens_id}":{previous_values[sens_id]!s},"time_stamp":{time.time()}}}'
+                        #payload_for_value = f'{{"{sens_id}":{previous_values[sens_id]!s}}}'
                         self._messages_to_restore_values.append(
                             (topic_for_value, payload_for_value)
                         )
@@ -499,20 +492,18 @@ class ChirpToHA:
         if not self._cur_opened_count:
             ret_val = self.subscribe(self._sub_cur_topic)
             _LOGGER.info(
-                "Subscribed to retained values topic%s at %s",
+                "Subscribed to retained values topic %s at %s",
                 convert_ret_val(ret_val),
                 self._cur_open_time,
             )
             if not self._client_closing:
                 self._wait_for_cur.start()
-            time.sleep(0)
-        self._cur_opened_count += 1
+            self._cur_opened_count += 1
 
     def disable_cur(self):
         """Disable cur window."""
-        self._cur_opened_count = 0
+        self._cur_opened_count -= 1
         if not self._cur_opened_count:
-            self._live_on = False
             self.unsubscribe(self._sub_cur_topic)
             _LOGGER.info("Unsubscribed from retained values topic")
             _LOGGER.debug(
@@ -522,6 +513,16 @@ class ChirpToHA:
                 ),
                 time.time() - self._cur_open_time,
             )
+            for restore_message in self._messages_to_restore_values:
+                dev_eui = restore_message[0].split("/")[3]
+                if not self._values_cache.get(dev_eui):
+                    self.publish(*restore_message)
+                    _LOGGER.info(
+                        "Previous sensor values restored for device %s",
+                        dev_eui,
+                    )
+            self._messages_to_restore_values = []
+
 
     def get_device_status(self, dev_eui):
         """Check device live status based on ChirpStack server information via gRPC interface."""
@@ -558,58 +559,80 @@ class ChirpToHA:
     def on_message(self, client, userdata, message):  # noqa: C901
         """Process subscribed messages."""
         self.last_update = datetime.datetime.now(UTC_TIMEZONE)
+        _LOGGER.debug("on_message topic %s, payload %s", message.topic, message.payload.decode("utf-8"))
         payload = message.payload.decode("utf-8")
-        if message.topic == self._bridge_state_topic:
-            self._bridge_state_received = True
-            _LOGGER.info("Bridge state message received")
+        if message.topic == self._bridge_control_topic:
             try:
-                logging.getLogger().setLevel(
-                    json.loads(payload).get("log_level").upper()
-                )
+                payload_json = json.loads(payload)
             except Exception as error:  # noqa: BLE001
-                _LOGGER.error("Bridge state message processing failed: %s", str(error))
-        elif message.topic == self._bridge_restart_topic:
-            _LOGGER.info("Bridge restart requested")
-            self._bridge_config_topics_published = 0  # enables value restoration
-            self.reload_devices()
-        elif message.topic == self._bridge_live_topic:
-            _LOGGER.debug("Bridge device live status update requested")
-            if payload == "start":
-                self._live_on = True
-                self.enable_cur()
+                _LOGGER.error("Bridge control message processing failed: %s", str(error))
+                return
+            match payload_json.get("ctrl"):
+                case "start":
+                    self._bridge_state_received = True
+                    pass
+                case "restart": #   self._bridge_restart_topic
+                    _LOGGER.info("Bridge start/restart requested")
+                    self.publish(self._bridge_control_topic, '{"ctrl":"start","state":"online"}')
+                    self._bridge_config_topics_published = 0  # enables value restoration
+                    if not self._grpc_client.gateway_id:
+                        self._grpc_client.getGatewayTenantApplication()
+                    if self._grpc_client.gateway_id:
+                        self._sub_cur_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/cur"
+                        self._sub_up_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/up"
+                        self.subscribe(self._sub_up_topic)
+                        self.subscribe(f"{self._discovery_prefix}/+/+/+/config")
+                        self._bridge_indentifier = to_lower_case_no_blanks(
+                            f"{BRIDGE_VENDOR} {BRIDGE} {self._grpc_client.gateway_id}"
+                        )
+                        if not self.bridge_published:
+                            self.start_bridge()
+                        if self._per_device_online and not self._wait_for_dev_check.is_alive():
+                            self._wait_for_dev_check.start()
+                            _LOGGER.info(
+                                "Periodic device check task started for %s minute(s) interval",
+                                self._per_device_chk_interval,
+                            )
+                        self.reload_devices()
+                    else:
+                        _LOGGER.warning("No gateway found on ChirpStack server, create one and reload device list")
+                case "checklive":   #   self._bridge_live_topic
+                    if not payload_json.get("internal"):
+                        _LOGGER.debug("Bridge device live status update requested")
+                    payload_struct = None
+                    for dev_euix in self._device_eui:
+                        av_elem=self.get_availability_element(None, None, None, dev_euix)
+                        self.publish_value_cache_record(
+                            self.get_availability_element(None, None, None, dev_euix)[0]["topic"].split('/'), "cur", dev_euix, payload_struct, retain=True
+                        )
+                    #self.enable_cur()
+                case "setloglevel":   #   self._bridge_state_topic
+                    _LOGGER.info("Bridge state message received")
+                    self._log_level_set = True
+                    try:
+                        logging.getLogger().setLevel(
+                            payload_json.get("log_level").upper()
+                        )
+                        _LOGGER.info("Log level set to %s", payload_json.get("log_level"))
+                    except Exception as error:  # noqa: BLE001
+                        _LOGGER.error("Bridge state message processing failed: %s", str(error))
+                case _:
+                    _LOGGER.error("Unrecognized bridge control message received: %s", payload)
         elif message.topic == self._ha_status:
             if payload == "online":
                 self._ha_online_event.set()
-                self.publish(self._initialize_topic, "configure")
                 _LOGGER.info("HA online, continuing configuration")
             elif payload == "offline":
                 _LOGGER.info(
                     "HA offline message received",
                 )
-
-        elif message.topic == self._initialize_topic:  # pylint: disable=too-many-nested-blocks'
-            _LOGGER.info("Bridge setup '%s' message received", payload)
-            if payload == "initialize":
-                self._wait_for_ha_online.start()
-                if self._per_device_online:
-                    self._wait_for_dev_check.start()
-                    _LOGGER.info(
-                        "Periodic device check task started for %s minute(s) interval",
-                        self._per_device_chk_interval,
-                    )
-            else:  # configure
-                self.subscribe(self._bridge_state_topic)
-                self.subscribe(self._bridge_restart_topic)
-                self.subscribe(
-                    f"{self._chirpstack_prefix}application/{self._application_id}/device/+/event/up"
-                )
-                self.subscribe(f"{self._discovery_prefix}/+/+/+/config")
-                self.start_bridge()
-                self.reload_devices()
         else:
             subtopics = message.topic.split("/")
-            payload_struct = json.loads(payload) if len(payload) > 2 else None
-            if payload_struct:
+            try:
+                payload_struct = json.loads(payload)
+            except Exception:
+                payload_struct = None
+            if payload_struct and self._grpc_client.gateway_id: # bypass processing if no gateway defined
                 time_stamp = payload_struct.get("time_stamp")
                 _LOGGER.detail(
                     f"Processing message with time stamp {time_stamp} for topic {message.topic} and payload {payload_struct}"
@@ -621,7 +644,7 @@ class ChirpToHA:
                             "via_device" in payload_struct["device"]
                             and payload_struct["device"]["via_device"]
                             == self._bridge_indentifier
-                        ):
+                        ):  #   regular device registration message: bridge is parent
                             _LOGGER.info(
                                 "Registration message with time stamp %s received for device %s sensor %s",
                                 time_stamp,
@@ -634,7 +657,7 @@ class ChirpToHA:
                                 and float(time_stamp) >= self._bridge_init_time
                             ):
                                 self._config_topics_published += 1
-                        else:
+                        else:   #   bridge registration message
                             self._bridge_config_topics_published -= 1
                 elif subtopics[-1] == "cur":
                     dev_eui = subtopics[-3]
@@ -660,10 +683,6 @@ class ChirpToHA:
                             self.publish_value_cache_record(
                                 subtopics, "up", dev_eui, payload_struct
                             )
-                    if self._live_on and time_stamp < self._cur_open_time:
-                        self.publish_value_cache_record(
-                            subtopics, "cur", dev_eui, payload_struct
-                        )
                     cache_not_retrieved = len(
                         [
                             dev_id
@@ -705,11 +724,10 @@ class ChirpToHA:
             self.clean_up_disappeared()
         if self._bridge_config_topics_published == 0:
             self._bridge_config_topics_published = -1
-            time.sleep(self._discovery_delay)
-            if not self._bridge_state_received:
+            if not self._log_level_set:
                 self.publish(
-                    self._bridge_state_topic,
-                    f'{{"state": "online", "log_level": "{self._config.get(CONF_OPTIONS_LOG_LEVEL, DEFAULT_OPTIONS_LOG_LEVEL)}"}}',
+                    self._bridge_control_topic,
+                    f'{{"ctrl":"setloglevel","state": "online", "log_level": "{self._config.get(CONF_OPTIONS_LOG_LEVEL, DEFAULT_OPTIONS_LOG_LEVEL)}"}}',
                     retain=True,
                 )
                 _LOGGER.info(
@@ -717,13 +735,6 @@ class ChirpToHA:
                     self._config.get(CONF_OPTIONS_LOG_LEVEL, DEFAULT_OPTIONS_LOG_LEVEL),
                 )
             self.enable_cur()
-            for restore_message in self._messages_to_restore_values:
-                self.publish(*restore_message)
-                _LOGGER.info(
-                    "Previous sensor values restored for device %s",
-                    restore_message[0].split("/")[3],
-                )
-            self._messages_to_restore_values = []
 
     def publish_value_cache_record(
         self, topic_array, topic_suffix, dev_eui, payload_struct, retain=False
@@ -822,10 +833,11 @@ class ChirpToHA:
     def get_availability_element(self, dev_id, sensor, device, dev_conf):
         """Get availability element."""
         if self._per_device_online:
+            dev_eui = dev_conf if isinstance(dev_conf, str) else dev_conf['dev_eui']
             availability_elements = self._availability_element.copy()
             for availability_element in availability_elements:
                 availability_element["topic"] = (
-                    f"{self._chirpstack_prefix}application/{self._application_id}/device/{dev_conf['dev_eui']}/event/cur"
+                    f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/{dev_eui}/event/cur"
                 )
             return availability_elements
         return self._availability_element
@@ -835,10 +847,10 @@ class ChirpToHA:
         mqtt_integration = self.get_integration(dev_id, sensor, device, dev_conf)
         discovery_topic = f"{self._discovery_prefix}/{mqtt_integration}/{dev_conf['dev_eui']}/{dev_id}/config"
         status_topic = (
-            f"{self._chirpstack_prefix}application/{self._application_id}/device/{dev_conf['dev_eui']}/event/"
+            f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/{dev_conf['dev_eui']}/event/"
             + (sensor.get("data_event") or "up")
         )
-        comand_topic = f"{self._chirpstack_prefix}application/{self._application_id}/device/{dev_conf['dev_eui']}/command/down"
+        comand_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/{dev_conf['dev_eui']}/command/down"
         discovery_config = sensor["entity_conf"].copy()
         discovery_config["device"] = device.copy()
         for key in list(discovery_config["device"]):
@@ -922,7 +934,8 @@ class ChirpToHA:
         if self._ha_online_event:
             self._ha_online_event.set()
             if self._wait_for_ha_online and self._wait_for_ha_online.is_alive():
-                self._wait_for_ha_online.join()
+                with contextlib.suppress(RuntimeError):
+                    self._wait_for_ha_online.join()
             self._ha_online_event = None
         if self._cur_delay_event:
             self._cur_delay_event.set()
@@ -942,7 +955,7 @@ class ChirpToHA:
             self._client.disconnect()
             self._client = None
 
-        _LOGGER.debug("MQTT close complete")
+        _LOGGER.debug("MQTT close complete")#, stack_info=True)#,stack_info=True)
 
 
 class MQTT_publish_failed(Exception):

@@ -69,6 +69,17 @@ class ChirpGrpc:
             self._config.get(CONF_API_PORT),
             self._token_id,
         )
+        self.getGatewayTenantApplication()  # get gateway_id, tenant_id, application_id
+        self.js_interpreter = dukpy.JSInterpreter()
+        _LOGGER.info("ChirpStack application ID %s", self.application_id)
+        _LOGGER.info("ChirpStack server gateway IDs %s", self.gateway_id)
+
+    def __del__(self):
+        """Close grpc channel on exit."""
+        self.close()
+
+    def getGatewayTenantApplication(self):
+        """Get ChirpStack server IDs for access to devices."""
         self.gateway_id = None
         tenant_id = self.is_valid_app_id(self.application_id)
         if tenant_id is None:
@@ -133,13 +144,8 @@ class ChirpGrpc:
                 self.gateway_id = gateway.gateway_id
                 self.gateway_name = gateway.name
                 break
-        self.js_interpreter = dukpy.JSInterpreter()
-        _LOGGER.info("ChirpStack application ID %s", self.application_id)
-        _LOGGER.info("ChirpStack server gateway IDs %s", self.gateway_id)
-
-    def __del__(self):
-        """Close grpc channel on exit."""
-        self.close()
+        if self.gateway_id is None:
+            _LOGGER.warning("Gateway not defined, create one and refresh device list")
 
     def get_chirp_tenants(self) -> dict[str, str]:
         """Get tenant list from api server, build name/id dictionary and return."""
@@ -229,106 +235,107 @@ class ChirpGrpc:
     def get_current_device_entities(self):
         """Get enabled device list from api server."""
         devices_list = []
-        devices = self.get_chirp_app_devices()
-        for device in devices:
-            if self.isDeviceDisbled(device.dev_eui):
-                continue
-            profile = self.get_chirp_device_profile(device.device_profile_id)
-            discovery = None
-            codec_code = None
-            codec_json = None
-            try:
-                mi_start = re.search(
-                    r"function\s+getHaDeviceInfo",
-                    profile.device_profile.payload_codec_script,
-                )
-                if not mi_start:
-                    _LOGGER.warning(
-                        "Profile %s discovery codec script not found, generating one, will use manufacturer name '%s', device name '%s', baterry '%s'",
-                        profile.device_profile.name,
-                        profile.device_profile.description,
-                        profile.device_profile.name,
-                        not device.device_status.external_power_source,
-                    )
-                    codec_code = generate_getHaDeviceInfo(
-                        profile.device_profile.payload_codec_script,
-                        profile.device_profile.description,
-                        profile.device_profile.name,
-                        not device.device_status.external_power_source,
-                    )
-                    profile.device_profile.payload_codec_script += codec_code
-                    self.update_chirp_device_profile(profile.device_profile)
+        if self.gateway_id:
+            devices = self.get_chirp_app_devices()
+            for device in devices:
+                if self.isDeviceDisbled(device.dev_eui):
+                    continue
+                profile = self.get_chirp_device_profile(device.device_profile_id)
+                discovery = None
+                codec_code = None
+                codec_json = None
+                try:
                     mi_start = re.search(
                         r"function\s+getHaDeviceInfo",
                         profile.device_profile.payload_codec_script,
                     )
-                if mi_start:
-                    i_start = mi_start.start()
-                    codec_code = profile.device_profile.payload_codec_script[i_start:]
-                    discovery = self.js_interpreter.evaljs(
-                        codec_code + "; JSON.stringify(getHaDeviceInfo())"
-                    )
-                    codec_json = discovery
-            except Exception as error:  # noqa: BLE001
-                _LOGGER.error(
-                    ERRMSG_CODEC_ERROR,
-                    profile.device_profile.name,
-                    str(error),
-                    codec_code,
-                    codec_json,
-                )
-                discovery = None
-            if discovery:
-                try:
-                    discovery = json.loads(discovery)
+                    if not mi_start:
+                        _LOGGER.warning(
+                            "Profile %s discovery codec script not found, generating one, will use manufacturer name '%s', device name '%s', baterry '%s'",
+                            profile.device_profile.name,
+                            profile.device_profile.description,
+                            profile.device_profile.name,
+                            not device.device_status.external_power_source,
+                        )
+                        codec_code = generate_getHaDeviceInfo(
+                            profile.device_profile.payload_codec_script,
+                            profile.device_profile.description,
+                            profile.device_profile.name,
+                            not device.device_status.external_power_source,
+                        )
+                        profile.device_profile.payload_codec_script += codec_code
+                        self.update_chirp_device_profile(profile.device_profile)
+                        mi_start = re.search(
+                            r"function\s+getHaDeviceInfo",
+                            profile.device_profile.payload_codec_script,
+                        )
+                    if mi_start:
+                        i_start = mi_start.start()
+                        codec_code = profile.device_profile.payload_codec_script[i_start:]
+                        discovery = self.js_interpreter.evaljs(
+                            codec_code + "; JSON.stringify(getHaDeviceInfo())"
+                        )
+                        codec_json = discovery
                 except Exception as error:  # noqa: BLE001
-                    _LOGGER.debug(
-                        "Profile %s discovery codec script error '%s', source code '%s' converted to json '%s'",
+                    _LOGGER.error(
+                        ERRMSG_CODEC_ERROR,
                         profile.device_profile.name,
                         str(error),
                         codec_code,
-                        discovery,
+                        codec_json,
                     )
                     discovery = None
-            if not discovery:
-                _LOGGER.error(
-                    ERRMSG_DEVICE_IGNORED,
-                    codec_code,
-                    codec_json,
-                    device.name,
-                    profile.device_profile.name,
-                )
-                continue
-            for entity, config in discovery["entities"].items():
-                discovery_config = config["entity_conf"]
-                if not discovery_config.get("value_template"):
-                    discovery_config["value_template"] = (
-                        f"{{{{ value_json.object.{entity} }}}}"
+                if discovery:
+                    try:
+                        discovery = json.loads(discovery)
+                    except Exception as error:  # noqa: BLE001
+                        _LOGGER.debug(
+                            "Profile %s discovery codec script error '%s', source code '%s' converted to json '%s'",
+                            profile.device_profile.name,
+                            str(error),
+                            codec_code,
+                            discovery,
+                        )
+                        discovery = None
+                if not discovery:
+                    _LOGGER.error(
+                        ERRMSG_DEVICE_IGNORED,
+                        codec_code,
+                        codec_json,
+                        device.name,
+                        profile.device_profile.name,
                     )
-                discovery_config["uplink_interval"] = (
-                    profile.device_profile.uplink_interval
-                )
+                    continue
+                for entity, config in discovery["entities"].items():
+                    discovery_config = config["entity_conf"]
+                    if not discovery_config.get("value_template"):
+                        discovery_config["value_template"] = (
+                            f"{{{{ value_json.object.{entity} }}}}"
+                        )
+                    discovery_config["uplink_interval"] = (
+                        profile.device_profile.uplink_interval
+                    )
 
-            mac_version = (
-                profile.device_profile.DESCRIPTOR.fields_by_name["mac_version"]
-                .enum_type.values_by_number[profile.device_profile.mac_version]
-                .name
-            )
-            mac_version = (mac_version.replace("_", " ", 1)).replace("_", ".")
-            discovery["dev_conf"] = {
-                "last_seen": device.last_seen_at if str(device.last_seen_at) else None,
-                "sw_version": mac_version,
-                "dev_eui": device.dev_eui,
-                "dev_name": device.name,
-                "measurement_names": {
-                    entity: profile.device_profile.measurements[entity].name
-                    for entity in discovery["entities"]
-                },
-                "prev_value": {"batteryLevel": device.device_status.battery_level}
-                if not device.device_status.external_power_source
-                else {},
-            }
-            devices_list.append(discovery)
+                mac_version = (
+                    profile.device_profile.DESCRIPTOR.fields_by_name["mac_version"]
+                    .enum_type.values_by_number[profile.device_profile.mac_version]
+                    .name
+                )
+                mac_version = (mac_version.replace("_", " ", 1)).replace("_", ".")
+                discovery["dev_conf"] = {
+                    "last_seen": device.last_seen_at if str(device.last_seen_at) else None,
+                    "sw_version": mac_version,
+                    "dev_eui": device.dev_eui,
+                    "dev_name": device.name,
+                    "measurement_names": {
+                        entity: profile.device_profile.measurements[entity].name
+                        for entity in discovery["entities"]
+                    },
+                    "prev_value": {"batteryLevel": device.device_status.battery_level}
+                    if not device.device_status.external_power_source
+                    else {},
+                }
+                devices_list.append(discovery)
         return devices_list
 
     def get_device_visibility_info(self, dev_eui):

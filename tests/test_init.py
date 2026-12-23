@@ -8,8 +8,9 @@ from pathlib import Path
 from unittest import mock
 
 from .patches import get_size, mqtt, set_size
-from tests.common import NO_APP_CONFIGURATION_FILE, MIN_SLEEP, REGULAR_CONFIGURATION_NONZERO_DELAYS, REGULAR_CONFIGURATION_FILE
+from tests.common import NO_APP_CONFIGURATION_FILE, REGULAR_CONFIGURATION_NONZERO_DELAYS, REGULAR_CONFIGURATION_FILE
 from pychirpha.const import WARMSG_APPID_WRONG, DETAILED_LEVEL_NUM
+from pychirpha.const import MIN_DELAY as MIN_SLEEP
 from pychirpha.start import INTERNAL_CONFIG
 from pychirpha.mqtt import ChirpToHA
 
@@ -31,7 +32,7 @@ def test_entry_setup_unload(caplog):
 def test_grpc_connection_failure(caplog):
     """Test app exits in case of grpc failure."""
 
-    common.chirp_setup_and_run_test(caplog, None, test_params=dict(grpc=0), a_live_at_end=False)
+    common.chirp_setup_and_run_test(caplog, None, test_params=dict(grpc=0), a_live_at_end=False, no_ha_online=True)
 
 def test_setup_with_no_tenants(caplog):
     """Test if missing tenant has been creted and app is up."""
@@ -89,7 +90,7 @@ def test_setup_with_auto_tenant_auto_apps_mqtt_fail(caplog):
     """Test if chirpha gracefully exits in case of mqtt connection failure."""
 
     common.chirp_setup_and_run_test(caplog, None, test_params=dict(tenants=1, mqtt=0), a_live_at_end=False)
-    assert "Chirp failed:" in caplog.text
+    assert "Chirp failed" in caplog.text
 
 def test_setup_with_auto_tenant_auto_apps_mqtt(caplog):
     """Test if integration unloads with default configuration."""
@@ -108,16 +109,22 @@ def test_thread_kill(caplog):
     assert "Shutdown requested" in caplog.text
 
 def test_setup_with_failing_mqtt_publish(caplog):
-    """Test if chirpha gracefully exits in case of mqtt publish failure."""
+    """Test if chirpha gracefully exits in case of mqtt processing failure."""
 
     common.chirp_setup_and_run_test(caplog, None, test_params=dict(publish=0), a_live_at_end=False, check_msg_queue=False)
-    assert "Chirp failed:" in caplog.text
+    assert "Chirp failed" in caplog.text
+
+def test_setup_with_failing_mqtt_publish_call(caplog):
+    """Test if chirpha gracefully exits in case of mqtt publish failure."""
+
+    common.chirp_setup_and_run_test(caplog, None, test_params=dict(publishcall=0), a_live_at_end=False, check_msg_queue=False)
+    assert "Chirp failed" in caplog.text
 
 def test_setup_with_failing_mqtt_subscribe(caplog):
     """Test if chirpha gracefully exits in case of mqtt subscribe failure."""
 
     common.chirp_setup_and_run_test(caplog, None, test_params=dict(subscribe=0), a_live_at_end=False, check_msg_queue=False)
-    assert "Chirp failed:" in caplog.text
+    assert "Chirp failed" in caplog.text
 
 def test_setup_with_failing_mqtt_unsubscribe(caplog):
     """Test if chirpha gracefully exits in case of mqtt unsubscribe failure."""
@@ -126,7 +133,7 @@ def test_setup_with_failing_mqtt_unsubscribe(caplog):
     def run_test_setup_with_failing_mqtt_unsubscribe(config):
         _LOGGER.info("run_test_setup_with_failing_mqtt_unsubscribe config %s", config)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
-        time.sleep(1)
+        time.sleep(MIN_SLEEP)
 
     common.chirp_setup_and_run_test(caplog, run_test_setup_with_failing_mqtt_unsubscribe, conf_file=REGULAR_CONFIGURATION_NONZERO_DELAYS, test_params=dict(unsubscribe=0), a_live_at_end=False, check_msg_queue=True)
     assert "Chirp failed(1):" in caplog.text

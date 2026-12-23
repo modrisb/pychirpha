@@ -45,7 +45,6 @@ def test_extended_debug_level_off(caplog):
     for record in caplog.records:
         if record.levelno == logging.DEBUG and "MQTT message" in record.msg:
             i_sensor_warn += 1
-            print("extended debug ", record.msg)
     assert i_sensor_warn == 0
 
 def test_level_names_with_indexes(caplog):
@@ -117,8 +116,7 @@ def test_humidifier_dev_class(caplog):
 def test_enabled_by_default(caplog):
     """Test run with enabled_by_default flag in codec js.."""
     def run_test_enabled_by_default(config):
-        messages = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        print(messages)
+        #messages = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
         enabled_configs = common.count_messages(r'/config$', '"enabled_by_default": false', keep_history=False)    # to be received as subscribed
         assert enabled_configs == 1
 

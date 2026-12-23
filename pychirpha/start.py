@@ -1,6 +1,6 @@
 """The Chirpstack LoRaWAN integration - setup."""
 from __future__ import annotations
-__version__ = "1.1.53"
+__version__ = "1.1.54"
 
 import logging
 import logging.handlers
@@ -71,7 +71,7 @@ class run_chirp_ha:
             requestedLogLevelStr = config.get(CONF_OPTIONS_LOG_LEVEL, "")
             logLevel = logging.getLevelNamesMapping().get(requestedLogLevelStr.upper(), logging.INFO)
             setLogLevel = logging.getLevelName(logLevel).lower()
-            _LOGGER.info("Req log level %s, set numeric level %s, stringish %s", requestedLogLevelStr, logLevel, setLogLevel)
+            _LOGGER.detail("Req log level %s, set numeric level %s, stringish %s", requestedLogLevelStr, logLevel, setLogLevel)
             logging.getLogger().setLevel(setLogLevel.upper())
 
             _LOGGER.info("ChirpHA version %s started", __version__)
@@ -88,11 +88,9 @@ class run_chirp_ha:
             self._mqtt_client = ChirpToHA(config, __version__, CLASSES, self._grpc_client)
             self._mqtt_client._client.loop_forever()
         except Exception as error:
-            if logging.getLogger().getEffectiveLevel() in (logging.DEBUG, DETAILED_LEVEL_NUM):
-                _LOGGER.exception("Chirp failed: %s", str(error))
-            else:
-                _LOGGER.error("Chirp failed: %s", str(error))
+            _LOGGER.exception("Chirp failed", stack_info=(logging.getLogger().getEffectiveLevel() in (logging.DEBUG, DETAILED_LEVEL_NUM)))
         finally:
+            pass
             if self._mqtt_client:
                 _LOGGER.info("Closing MQTT connection")
                 self._mqtt_client.close()
@@ -101,6 +99,8 @@ class run_chirp_ha:
                 _LOGGER.info("Closing gRPC connection")
                 self._grpc_client.close()
                 self._grpc_client = None
+        self._mqtt_client = None
+        self._grpc_client = None
         _LOGGER.info("ChirpHA done")
 
 if __name__=='__main__':

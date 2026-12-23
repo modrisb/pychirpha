@@ -19,6 +19,8 @@ logging.addLevelName(DETAILED_LEVEL_NUM, DETAILED_LEVEL_STR)
 def detail(self, message, *args, **kws):
     """Set up 'detail' logging level."""
     if self.isEnabledFor(DETAILED_LEVEL_NUM):
+        # stacklevel=2 skips this `trace()` wrapper frame so the caller is logged
+        kws.setdefault("stacklevel", 2)
         self._log(DETAILED_LEVEL_NUM, message, args, **kws)
 
 
