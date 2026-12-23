@@ -165,8 +165,7 @@ class ChirpToHA:
             self.subscribe(self._ha_status)
             self._bridge_control_topic = f"{self._chirpstack_prefix}application/{self._bridge_id}/control"
             self.subscribe(self._bridge_control_topic)
-            self._sub_cur_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/cur"
-            self._sub_up_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/cur"
+            _LOGGER.detail("Gateway ID %s, application ID %s", self._grpc_client.gateway_id, self._grpc_client.application_id)
             self._availability_element = [
                 {
                     "topic": self._bridge_control_topic,
@@ -577,6 +576,7 @@ class ChirpToHA:
                     self._bridge_config_topics_published = 0  # enables value restoration
                     if not self._grpc_client.gateway_id:
                         self._grpc_client.getGatewayTenantApplication()
+                        _LOGGER.detail("After restart: gateway ID %s, application ID %s", self._grpc_client.gateway_id, self._grpc_client.application_id)
                     if self._grpc_client.gateway_id:
                         self._sub_cur_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/cur"
                         self._sub_up_topic = f"{self._chirpstack_prefix}application/{self._grpc_client.application_id}/device/+/event/up"

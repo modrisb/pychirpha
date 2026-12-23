@@ -72,7 +72,7 @@ class ChirpGrpc:
         self.getGatewayTenantApplication()  # get gateway_id, tenant_id, application_id
         self.js_interpreter = dukpy.JSInterpreter()
         _LOGGER.info("ChirpStack application ID %s", self.application_id)
-        _LOGGER.info("ChirpStack server gateway IDs %s", self.gateway_id)
+        _LOGGER.info("ChirpStack server gateway ID %s", self.gateway_id)
 
     def __del__(self):
         """Close grpc channel on exit."""
