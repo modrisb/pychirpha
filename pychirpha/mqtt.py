@@ -326,7 +326,7 @@ class ChirpToHA:
                         f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_RESTART_NAME} {BRIDGE_VENDOR}"
                     ),
                     "device_class": "restart",
-                    "payload_press": "",
+                    "payload_press": '{"ctrl":"restart","state":"online"}',
                 },
             },
             {  #   'device':
