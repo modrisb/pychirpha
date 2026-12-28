@@ -16,7 +16,7 @@ from tests.common import PAYLOAD_PRINT_CONFIGURATION_FILE, REGULAR_CONFIGURATION
 from tests.common import REGULAR_CONFIGURATION_FILE_ERROR, WITH_DELAY_CONFIGURATION_FILE
 from tests.common import REGULAR_CONFIGURATION_FILE_INFO_NO_MQTT, REGULAR_CONFIGURATION_FILE_DEBUG_NO_MQTT
 from tests.common import REGULAR_CONFIGURATION_FILE_WRONG_LOG_LEVEL, REGULAR_CONFIGURATION_PER_DEVICE, REGULAR_CONFIGURATION_NONZERO_DELAYS
-from tests.common import REGULAR_CONFIGURATION_EXPIRE_AFTER
+from tests.common import REGULAR_CONFIGURATION_EXPIRE_AFTER, BRIDGE_CONTROL_TOPIC, BRIDGE_STATUS_TOPIC, HA_STATUS
 
 @pytest.fixture(autouse=True)
 def cleanup():
@@ -42,7 +42,7 @@ def test_ha_status_received(caplog):
         # expecting config message per sensor + 1 bridge, 1 removal, 1 sensor data initialization message, 1 bridge state message
         configs = common.count_messages(r'/config$', r' ', keep_history=True)    # to be received as subscribed
         removals = common.count_messages_with_no_payload(r'/config$', keep_history=True)    # to be received as subscribed
-        status_online = common.count_messages(r'/control$', r'"start', keep_history=True)    # to be received as subscribed
+        status_online = common.count_messages(BRIDGE_STATUS_TOPIC, r'online', keep_history=True)    # to be received as subscribed
         up_msg = common.count_messages(r'/up$', None, keep_history=True)    # to be received as subscribed
         restart = common.count_messages(r'/control$', r'restart', keep_history=True)    # to be received as subscribed
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
@@ -90,7 +90,7 @@ def test_ha_status_received_with_debug_log(caplog):
         # expecting config message per sensor + 1 bridge, 1 removal, 1 sensor data initialization message, 1 bridge state message
         configs = common.count_messages(r'/config$', r' ', keep_history=True)    # to be received as subscribed
         removals = common.count_messages_with_no_payload(r'/config$', keep_history=True)    # to be received as subscribed
-        status_online = common.count_messages(r'/control$', r'"start', keep_history=True)    # to be received as subscribed
+        status_online = common.count_messages(BRIDGE_STATUS_TOPIC, r'online', keep_history=True)    # to be received as subscribed
         up_msg = common.count_messages(r'/up$', None, keep_history=True)    # to be received as subscribed
         restart = common.count_messages(r'/control$', r'restart', keep_history=True)    # to be received as subscribed
         config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published()
@@ -272,7 +272,7 @@ def test_payload_join_no_ha_online_ext(caplog):
         time.sleep(MIN_SLEEP)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        no_ha_online = common.count_messages(r'^homeassistant/status$', r"online", keep_history=True)    # to be received as subscribed
+        no_ha_online = common.count_messages(HA_STATUS, r"online", keep_history=True)    # to be received as subscribed
         assert no_ha_online == 1
 
     common.chirp_setup_and_run_test(caplog, run_test_payload_join_no_ha_online_ext, test_params=dict(devices=1, codec=0), conf_file=PAYLOAD_PRINT_CONFIGURATION_FILE, allowed_msg_level=logging.WARNING, no_ha_online=True)
@@ -287,8 +287,8 @@ def test_ha_offline_online(caplog):
         time.sleep(MIN_SLEEP)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        no_ha_online = common.count_messages(r'^homeassistant/status$', r"online", keep_history=True)    # to be received as subscribed
-        no_ha_offline = common.count_messages(r'^homeassistant/status$', r"offline", keep_history=True)    # to be received as subscribed
+        no_ha_online = common.count_messages(HA_STATUS, r"online", keep_history=True)    # to be received as subscribed
+        no_ha_offline = common.count_messages(HA_STATUS, r"offline", keep_history=True)    # to be received as subscribed
         no_of_conf_msgs = common.count_messages(r'dev_eui.*/config$', f'{config[CONF_APPLICATION_ID]}', keep_history=True)    # new value come in
         assert no_ha_online == 2
         assert no_ha_offline == 1
@@ -302,7 +302,7 @@ def test_ha_online_rec(caplog):
     def run_test_ha_online_rec(config):
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        no_ha_online = common.count_messages(r'^homeassistant/status$', r"online", keep_history=True)    # to be received as subscribed
+        no_ha_online = common.count_messages(HA_STATUS, r"online", keep_history=True)    # to be received as subscribed
         no_of_conf_msgs = common.count_messages(r'dev_eui.*/config$', f'{config[CONF_APPLICATION_ID]}', keep_history=True)    # new value come in
         assert no_ha_online == 1
         assert no_of_conf_msgs == mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).stat_sensors
@@ -317,7 +317,7 @@ def test_no_mqtt_short_error_message(caplog):
     def run_test_no_mqtt_short_error_message(config):
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        no_ha_online = common.count_messages(r'^homeassistant/status$', r"online", keep_history=True)    # to be received as subscribed
+        no_ha_online = common.count_messages(HA_STATUS, r"online", keep_history=True)    # to be received as subscribed
         no_of_conf_msgs = common.count_messages(r'dev_eui.*/config$', f'{config[CONF_APPLICATION_ID]}', keep_history=True)    # new value come in
         assert no_ha_online == 1
         assert no_of_conf_msgs == mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).stat_sensors
@@ -332,7 +332,7 @@ def test_no_mqtt_long_error_message(caplog):
     def run_test_no_mqtt_long_error_message(config):
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        no_ha_online = common.count_messages(r'^homeassistant/status$', r"online", keep_history=True)    # to be received as subscribed
+        no_ha_online = common.count_messages(HA_STATUS, r"online", keep_history=True)    # to be received as subscribed
         no_of_conf_msgs = common.count_messages(r'dev_eui.*/config$', f'{config[CONF_APPLICATION_ID]}', keep_history=True)    # new value come in
         assert no_ha_online == 1
         assert no_of_conf_msgs == mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).stat_sensors
@@ -347,7 +347,7 @@ def test_wrong_log_level(caplog):
     def run_test_wrong_log_level(config):
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
-        no_ha_online = common.count_messages(r'^homeassistant/status$', r"online", keep_history=True)    # to be received as subscribed
+        no_ha_online = common.count_messages(HA_STATUS, r"online", keep_history=True)    # to be received as subscribed
         no_of_conf_msgs = common.count_messages(r'dev_eui.*/config$', f'{config[CONF_APPLICATION_ID]}', keep_history=True)    # new value come in
         assert no_ha_online == 1
         assert no_of_conf_msgs == mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).stat_sensors
@@ -360,20 +360,20 @@ def test_live_log_level_change(caplog):
 
     def run_test_live_log_level_change(config):
         assert "Bridge state message processing failed:" not in caplog.text
-        topic = f"application/chirpbridge01/control"
-        msg = '{"ctrl":"setloglevel","log_level":"error"}'
+        topic = f"application/chirpbridge01/setloglevel"
+        msg = 'error'
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(topic, msg)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         assert "Bridge state message received" in caplog.text
         assert "Bridge state message processing failed:" not in caplog.text
         log_message_count = len(caplog.records)
         assert log_message_count > 1
-        msg = '{"ctrl":"setloglevel","log_level":"errorx"}'
+        msg = 'errorx'
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(topic, msg)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         assert "Bridge state message processing failed:" in caplog.text
         assert log_message_count + 1 == len(caplog.records)
-        msg = '{"ctrl":"setloglevel","log_level":"info"}'
+        msg = 'info'
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(topic, msg)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
 
@@ -414,8 +414,8 @@ def test_per_device_online(caplog):
         no_of_cur_msgs_off = common.count_messages(r'/device/.*/cur$', r'"status": "offline"', keep_history=True)    # to be received as subscribed
         assert no_of_cur_msgs_off == 1
 
-        topic = f"application/chirpbridge01/control"
-        msg = '{"ctrl":"checklive","state":"online","run_test_init_live_overlapping":"1"}'
+        topic = BRIDGE_CONTROL_TOPIC
+        msg = 'checklive'
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(topic, msg)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         no_of_cur_msgs_on = common.count_messages(r'/device/.*/cur$', r'"status": "online"', keep_history=True)    # to be received as subscribed
@@ -433,8 +433,9 @@ def test_not_per_device_online(caplog):
 
     def run_test_not_per_device_online(config):
         time.sleep(MIN_SLEEP+MIN_SLEEP)
+        config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
         no_per_dev = common.count_messages(r'/config$', '{"topic": "application/.*/device/.*/event/cur", "value_template": "{{ value_json.state }}', keep_history=True)    # to be received as subscribed
-        no_no_per_dev = common.count_messages(r'/config$', '{"topic": "application/chirpbridge01/control", "value_template": "{{ value_json.state }}', keep_history=True)    # to be received as subscribed
+        no_no_per_dev = common.count_messages(r'/config$', '{"topic": "'+BRIDGE_STATUS_TOPIC+'"}', keep_history=True)    # to be received as subscribed
         assert no_no_per_dev == mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).stat_sensors
         assert no_per_dev == 0
 
@@ -465,8 +466,8 @@ def test_init_live_overlapping(caplog):
         unsubscribe = "Unsubscribed from retained values topic"
         live = "Bridge device live status update requested"
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
-        topic = f"application/chirpbridge01/control"
-        msg = '{"ctrl":"checklive","state":"online","run_test_init_live_overlapping":"1"}'
+        topic = BRIDGE_CONTROL_TOPIC
+        msg = 'checklive'
         time.sleep(restore_age+MIN_SLEEP)
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(topic, msg)
         time.sleep(online_period*1+MIN_SLEEP)
@@ -512,8 +513,9 @@ def test_not_expire_after(caplog):
 
     def run_test_not_expire_after(config):
         time.sleep(MIN_SLEEP+MIN_SLEEP)
+        config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
         no_per_dev = common.count_messages(r'/config$', '"expire_after":', keep_history=True)    # to be received as subscribed
-        no_no_per_dev = common.count_messages(r'/config$', '{"topic": "application/chirpbridge01/control", "value_template": "{{ value_json.state }}', keep_history=True)    # to be received as subscribed
+        no_no_per_dev = common.count_messages(r'/config$', '{"topic": "'+BRIDGE_STATUS_TOPIC+'"}', keep_history=True)    # to be received as subscribed
         assert no_per_dev == 0
         assert no_no_per_dev == mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).stat_sensors
 
@@ -589,17 +591,17 @@ def test_chirpstack_prefix(caplog):
                                         conf_file=REGULAR_CONFIGURATION_FILE, allowed_msg_level=logging.WARNING,
                                         extra_conf={CONF_MQTT_CHIRPSTACK_PREFIX:test_vals[0]}, kill_at_end=True)
 
-def test_ctrl_without_valid_json_payload(caplog):
+def test_ctrl_without_valid_payload(caplog):
     """Test control messahe with wrong payload - issuing error message."""
 
     def run_test_ctrl_without_valid_json_payload(config):
-        mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(f"application/chirpbridge01/control", "offline")
+        mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(BRIDGE_CONTROL_TOPIC, "offline")
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         time.sleep(MIN_SLEEP)
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
         no_ha_online = common.count_messages(r'application/chirpbridge01/control', r"offline", keep_history=True)    # to be received as subscribed
         assert no_ha_online == 1
-        assert "Bridge control message processing failed: " in caplog.text
+        assert "Unrecognized bridge control message received: " in caplog.text
 
     common.chirp_setup_and_run_test(caplog, run_test_ctrl_without_valid_json_payload, conf_file=REGULAR_CONFIGURATION_FILE, allowed_msg_level=logging.ERROR)
 
@@ -607,7 +609,7 @@ def test_ctrl_without_valid_cmd(caplog):
     """Test wrong control request processing - issuing error message."""
 
     def run_test_ctrl_without_valid_cmd(config):
-        mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(f"application/chirpbridge01/control", '{"ctrl":"offline"}')
+        mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(BRIDGE_CONTROL_TOPIC, 'offline')
         mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
         time.sleep(MIN_SLEEP)
         #config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)

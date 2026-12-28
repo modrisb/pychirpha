@@ -22,6 +22,7 @@ CONF_MQTT_PWD = "mqtt_password"
 CONF_MQTT_DISC = "discovery_prefix"
 CONF_MQTT_GTW_CTRL = "gateway_control_id"
 CONF_MQTT_CHIRPSTACK_PREFIX = "mqtt_chirpstack_prefix"
+CONF_MQTT_CHIRPSTACK_APP_NAME = "mqtt_chirpstack_appl_name"
 
 DEFAULT_MQTT_SERVER = "core-mosquitto"
 DEFAULT_MQTT_PORT = 1883
@@ -30,6 +31,7 @@ DEFAULT_MQTT_USER = ""
 DEFAULT_MQTT_PWD = ""
 DEFAULT_MQTT_DISC = "homeassistant"
 DEFAULT_MQTT_GTW_CTRL = "chirpbridge01"
+DEFAULT_MQTT_CHIRPSTACK_APP_NAME = "application"
 
 CONF_OPTIONS_DEBUG_PAYLOAD = "options_debug_print_payload"
 DEFAULT_OPTIONS_DEBUG_PAYLOAD = False

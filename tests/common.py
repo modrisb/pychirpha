@@ -36,6 +36,11 @@ REGULAR_CONFIGURATION_PER_DEVICE ="test_configuration_per_device.json"
 REGULAR_CONFIGURATION_NONZERO_DELAYS ="test_configuration_nonzero_delays.json"
 REGULAR_CONFIGURATION_EXPIRE_AFTER ="test_configuration_expire_after.json"
 
+BRIDGE_CONTROL_TOPIC = r"application/chirpbridge01/control"
+BRIDGE_STATUS_TOPIC = r"application/chirpbridge01/status"
+BRIDGE_LOGLEVEL_TOPIC = r"application/chirpbridge01/loglevel"
+HA_STATUS = r'homeassistant/status'
+
 # pytest tests/components/chirp/
 # pytest tests/components/chirp/ --cov=homeassistant.components.chirp --cov-report term-missing -vv
 # $PYTHONPATH rootfs/usr
@@ -114,8 +119,8 @@ def chirp_setup_and_run_test(caplog, run_test_case, conf_file=REGULAR_CONFIGURAT
                     if not no_gateways:
                         if check_msg_queue:
                             for i in range(0,8):
-                                ha_online = count_messages(r'homeassistant/status', r'online', keep_history=True)
-                                bridge_online = count_messages(r'.*/control', r'online', keep_history=True)
+                                ha_online = count_messages(HA_STATUS, r'online', keep_history=True)
+                                bridge_online = count_messages(r'.*/status', r'online', keep_history=True)
                                 bridge_config = count_messages(r'.*', r'"name"\: "Chirp2MQTT Bridge"', keep_history=True)
                                 config_topics = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).get_published(keep_history=True)
                                 mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
@@ -149,8 +154,8 @@ def chirp_setup_and_run_test(caplog, run_test_case, conf_file=REGULAR_CONFIGURAT
 def reload_devices(config):
     """Reload devices from ChirpStack server and wait for activity completion."""
     mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).reset_stats()
-    restart_topic = f"application/chirpbridge01/control"
-    mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(restart_topic, '{"ctrl":"restart","state":"online"}')
+    restart_topic = BRIDGE_CONTROL_TOPIC
+    mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).publish(restart_topic, 'restart')
     mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).wait_empty_queue()
 
 def count_messages(topic, payload, keep_history=False):
