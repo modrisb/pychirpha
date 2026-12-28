@@ -255,12 +255,12 @@ class ChirpToHA:
         if not self._client_closing:
             self._ha_online_event.set()
             if self._grpc_client.gateway_id:
-                self.publish(self._bridge_control_topic, 'restart')
                 if not timed_out:
                     _LOGGER.debug(
                         "%ss timeout expired, but no HA online message received, bridge setup 'configure' message published",
                         self._discovery_delay,
                     )
+                self.publish(self._bridge_control_topic, 'restart')
 
     def dev_check_waiter(self):  # to periodically start device status update
         """Thread app to send refresh device live status message after specified time in infinite loop."""
@@ -363,7 +363,7 @@ class ChirpToHA:
                 "integration": INTEGRATION_SELECT,
                 "entity_conf": {
                     "availability_mode": "all",
-                    "state_topic": self._bridge_status_topic,
+                    "state_topic": self._bridge_setloglevel_topic,
                     "command_topic": self._bridge_setloglevel_topic,
                     "command_template": "{{ value | lower }}",
                     "default_entity_id": to_lower_case_no_blanks(
