@@ -83,7 +83,6 @@ class ChirpToHA:
     _ha_online_event = None
     _cur_delay_event = None
     _dev_check_event = None
-    _log_level_set = False
 
     def __init__(
         self,
@@ -291,10 +290,10 @@ class ChirpToHA:
                 "entity_conf": {
                     "state_topic": self._bridge_status_topic,
                     "default_entity_id": to_lower_case_no_blanks(
-                        f"{INTEGRATION_BINARY_SENSOR}.{BRIDGE_VENDOR} {BRIDGE} {BRIDGE_ENTITY_NAME}"
+                        f"{self._bridge_indentifier} {BRIDGE_ENTITY_NAME}"
                     ),
                     "unique_id": to_lower_case_no_blanks(
-                        f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_ENTITY_NAME} {BRIDGE_VENDOR}"
+                        f"{self._bridge_indentifier} {BRIDGE_ENTITY_NAME}"
                     ),
                     "device_class": CONNECTIVITY_DEVICE_CLASS,
                     "entity_category": ENTITY_CATEGORY_DIAGNOSTIC,
@@ -310,7 +309,7 @@ class ChirpToHA:
             {  #   'dev_conf':
                 "measurement_names": {BRIDGE_STATE_ID: BRIDGE_ENTITY_NAME},
                 "dev_name": BRIDGE_NAME,
-                "dev_eui": self._grpc_client.gateway_id,
+                "dev_eui": self._bridge_id,
             },
         )
 
@@ -331,10 +330,10 @@ class ChirpToHA:
                     "state_topic": "{None}",
                     "command_topic": self._bridge_control_topic,
                     "default_entity_id": to_lower_case_no_blanks(
-                        f"{INTEGRATION_BUTTON}.{BRIDGE_VENDOR} {BRIDGE} {BRIDGE_RESTART_ID}"
+                        f"{self._bridge_indentifier} {BRIDGE_RESTART_ID}"
                     ),
                     "unique_id": to_lower_case_no_blanks(
-                        f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_RESTART_NAME} {BRIDGE_VENDOR}"
+                        f"{self._bridge_indentifier} {BRIDGE_RESTART_NAME}"
                     ),
                     "device_class": "restart",
                     "payload_press": 'restart',
@@ -348,7 +347,7 @@ class ChirpToHA:
             {  #   'dev_conf':
                 "measurement_names": {BRIDGE_RESTART_ID: BRIDGE_RESTART_NAME},
                 "dev_name": BRIDGE_NAME,
-                "dev_eui": self._grpc_client.gateway_id,
+                "dev_eui": self._bridge_id,
             },
         )
         self.publish(
@@ -369,10 +368,10 @@ class ChirpToHA:
                     "command_topic": self._bridge_setloglevel_topic,
                     "command_template": "{{ value | lower }}",
                     "default_entity_id": to_lower_case_no_blanks(
-                        f"{INTEGRATION_SELECT}.{BRIDGE_VENDOR} {BRIDGE} {BRIDGE_LOGLEVEL_ID}"
+                        f"{self._bridge_indentifier} {BRIDGE_LOGLEVEL_ID}"
                     ),
                     "unique_id": to_lower_case_no_blanks(
-                        f"{BRIDGE} {self._grpc_client.gateway_id} {BRIDGE_LOGLEVEL_NAME} {BRIDGE_VENDOR}"
+                        f"{self._bridge_indentifier} {BRIDGE_LOGLEVEL_NAME}"
                     ),
                     "options": ["error", "warning", "info", "debug", "detail"],
                     "retain": True,
@@ -386,7 +385,7 @@ class ChirpToHA:
             {  #   'dev_conf':
                 "measurement_names": {BRIDGE_LOGLEVEL_ID: BRIDGE_LOGLEVEL_NAME},
                 "dev_name": BRIDGE_NAME,
-                "dev_eui": self._grpc_client.gateway_id,
+                "dev_eui": self._bridge_id,
             },
         )
 
@@ -726,17 +725,6 @@ class ChirpToHA:
             self.clean_up_disappeared()
         if self._bridge_config_topics_published == 0:
             self._bridge_config_topics_published = -1
-            if not self._log_level_set:
-                self._log_level_set = True
-                self.publish(
-                    self._bridge_setloglevel_topic,
-                    f'{self._config.get(CONF_OPTIONS_LOG_LEVEL, DEFAULT_OPTIONS_LOG_LEVEL)}',
-                    retain=True,
-                )
-                _LOGGER.info(
-                    "Bridge state turned on, log level %s",
-                    self._config.get(CONF_OPTIONS_LOG_LEVEL, DEFAULT_OPTIONS_LOG_LEVEL),
-                )
             self.enable_cur()
 
     def publish_value_cache_record(

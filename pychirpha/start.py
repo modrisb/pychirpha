@@ -104,11 +104,11 @@ class run_chirp_ha:
         _LOGGER.info("ChirpHA done")
 
     def update_configuration(self, parm_id, new_value):
-        _LOGGER.info("Configuration update for %s to %s", parm_id, new_value)
+        _LOGGER.info("Configuration update for %s %s to %s", parm_id, self._config[parm_id], new_value)
         if self._config[parm_id] != new_value:
             res = subprocess.run(["/usr/local/bin/setLogLevel.sh", new_value])
             if res.returncode == 0:
-                _LOGGER.info("Configuration update %s->%s (%s)", parm_id, new_value, res)
+                _LOGGER.info("Configuration update %s = '%s'", parm_id, new_value)
                 self._config[parm_id] = new_value
             else:
                 _LOGGER.error("Configuration update failed, return code %s", res.returncode)
