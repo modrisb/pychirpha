@@ -85,7 +85,7 @@ class run_chirp_ha:
             _LOGGER.detail("Configuration %s:", self._config)
 
             self._grpc_client = ChirpGrpc(config, __version__)
-            self._mqtt_client = ChirpToHA(config, __version__, CLASSES, self._grpc_client, update_config_cbk=None)
+            self._mqtt_client = ChirpToHA(config, __version__, CLASSES, self._grpc_client, update_config_cbk=self.update_configuration)
             self._mqtt_client._client.loop_forever()
         except Exception as error:
             _LOGGER.exception("Chirp failed", stack_info=(logging.getLogger().getEffectiveLevel() in (logging.DEBUG, DETAILED_LEVEL_NUM)))
