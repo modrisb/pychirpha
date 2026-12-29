@@ -612,7 +612,7 @@ class ChirpToHA:
                 logging.getLogger().setLevel(
                     payload.upper()
                 )
-                if self.update_config_cbk: self.update_config_cbk(CONF_OPTIONS_LOG_LEVEL, payload.upper())
+                if self.update_config_cbk: self.update_config_cbk(CONF_OPTIONS_LOG_LEVEL, payload.lower())
                 _LOGGER.info("Log level set to %s", payload.upper())
             except Exception as error:  # noqa: BLE001
                 _LOGGER.error("Bridge state message processing failed: %s", str(error))
