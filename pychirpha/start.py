@@ -1,9 +1,8 @@
 """The Chirpstack LoRaWAN integration - setup."""
 from __future__ import annotations
-__version__ = "1.1.54"
+__version__ = "1.1.55"
 
 import logging
-import logging.handlers
 import json
 import signal
 import os
@@ -12,6 +11,7 @@ from pathlib import Path
 from typing import Final
 import threading
 import traceback
+import subprocess
 
 from pychirpha.grpc import ChirpGrpc
 from pychirpha.mqtt import ChirpToHA
@@ -85,7 +85,7 @@ class run_chirp_ha:
             _LOGGER.detail("Configuration %s:", self._config)
 
             self._grpc_client = ChirpGrpc(config, __version__)
-            self._mqtt_client = ChirpToHA(config, __version__, CLASSES, self._grpc_client)
+            self._mqtt_client = ChirpToHA(config, __version__, CLASSES, self._grpc_client, update_config_cbk=None)
             self._mqtt_client._client.loop_forever()
         except Exception as error:
             _LOGGER.exception("Chirp failed", stack_info=(logging.getLogger().getEffectiveLevel() in (logging.DEBUG, DETAILED_LEVEL_NUM)))
@@ -102,6 +102,11 @@ class run_chirp_ha:
         self._mqtt_client = None
         self._grpc_client = None
         _LOGGER.info("ChirpHA done")
+
+    def update_configuration(self, parm_id, new_value):
+        if self._config[parm_id] != new_value:
+            subprocess.run(["/usr/local/bin/setLogLevel.sh", new_value])
+            _LOGGER.detail("Configuration update %s->%s", parm_id, new_value)
 
 if __name__=='__main__':
     run_chirp_ha(sys.argv[1] if len(sys.argv)>1 else CONFIGURATION_FILE).main()

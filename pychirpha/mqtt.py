@@ -92,11 +92,13 @@ class ChirpToHA:
         classes,
         grpc_client: ChirpGrpc,
         connectivity_check_only=False,
+        update_config_cbk=None,
     ) -> None:
         """Open connection to HA MQTT server and initialize internal variables."""
         self._config = config
         self._version = version
         self._grpc_client: ChirpGrpc = grpc_client
+        self.update_config_cbk = update_config_cbk
         self._host = self._config.get(CONF_MQTT_SERVER)
         self._port = self._config.get(CONF_MQTT_PORT)
         self._user = self._config.get(CONF_MQTT_USER)
@@ -610,6 +612,7 @@ class ChirpToHA:
                 logging.getLogger().setLevel(
                     payload.upper()
                 )
+                if self.update_config_cbk: self.update_config_cbk(CONF_OPTIONS_LOG_LEVEL, payload.upper())
                 _LOGGER.info("Log level set to %s", payload.upper())
             except Exception as error:  # noqa: BLE001
                 _LOGGER.error("Bridge state message processing failed: %s", str(error))
