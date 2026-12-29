@@ -107,7 +107,9 @@ class run_chirp_ha:
         _LOGGER.info("Configuration update for %s to %s", parm_id, new_value)
         if self._config[parm_id] != new_value:
             res = subprocess.run(["/usr/local/bin/setLogLevel.sh", new_value])
-            _LOGGER.info("Configuration update %s->%s (%s)", parm_id, new_value, res)
+            if res[1] == 0:
+                _LOGGER.info("Configuration update %s->%s (%s)", parm_id, new_value, res)
+                self._config[parm_id] = new_value
 
 if __name__=='__main__':
     run_chirp_ha(sys.argv[1] if len(sys.argv)>1 else CONFIGURATION_FILE).main()
